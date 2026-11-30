@@ -12,9 +12,15 @@ final class ReadmeTest extends TestCase
     {
         $root = dirname(__DIR__);
         $readme = file_get_contents($root . '/README.md');
+        $files = array_merge(
+            glob($root . '/Audit/*.php') ?: [],
+            glob($root . '/Support/*.php') ?: [],
+        );
+        self::assertNotEmpty($files, 'No public types found in Audit/ or Support/');
+
         $missing = [];
 
-        foreach (glob($root . '/{Audit,Support}/*.php', GLOB_BRACE) as $file) {
+        foreach ($files as $file) {
             $type = pathinfo($file, PATHINFO_FILENAME);
             if (preg_match('/\b' . preg_quote($type, '/') . '\b/', $readme) !== 1) {
                 $missing[] = $type;
