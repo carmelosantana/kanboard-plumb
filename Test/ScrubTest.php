@@ -3,9 +3,19 @@ declare(strict_types=1);
 
 namespace Kanboard\Plugin\Plumb\Test;
 
+use Kanboard\Plugin\Plumb\Audit\ActorKind;
+use Kanboard\Plugin\Plumb\Audit\Via;
+use Kanboard\Plugin\Plumb\Support\Details;
 use Kanboard\Plugin\Plumb\Support\Scrub;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+
+enum ScrubTestStatus
+{
+    case Ready;
+}
 
 final class ScrubTest extends TestCase
 {
@@ -187,6 +197,7 @@ final class ScrubTest extends TestCase
                 public string $TOKEN = 'bare secret';
                 public string $note = 'hello mailops';
                 private string $hidden = 'private value';
+                protected string $internal = 'protected value';
             },
         ]];
 
@@ -215,5 +226,87 @@ final class ScrubTest extends TestCase
         foreach ([null, false, true, 42, 1.5] as $value) {
             self::assertSame($value, Scrub::fields($value));
         }
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testFieldsMaskSelfReferencingObjects(): void
+    {
+        ini_set('memory_limit', '64M');
+        $value = new \stdClass();
+        $value->self = $value;
+
+        self::assertSame(['x' => ['self' => Scrub::MASK]], Scrub::fields(['x' => $value]));
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testFieldsMaskCyclesInJsonSerializableOutput(): void
+    {
+        ini_set('memory_limit', '64M');
+        $first = new class implements \JsonSerializable {
+            public \JsonSerializable $next;
+
+            public function jsonSerialize(): \JsonSerializable
+            {
+                return $this->next;
+            }
+        };
+        $second = clone $first;
+        $first->next = $second;
+        $second->next = $first;
+
+        self::assertSame(Scrub::MASK, Scrub::fields($first));
+    }
+
+    public function testFieldsMaskRepeatedObjects(): void
+    {
+        $value = (object) ['note' => 'ok'];
+
+        self::assertSame([['note' => 'ok'], Scrub::MASK], Scrub::fields([$value, $value]));
+    }
+
+    public function testFieldsMaskValuesPastDepth32(): void
+    {
+        $input = 'deep value';
+        for ($depth = 0; $depth < 40; $depth++) {
+            $input = [$input];
+        }
+
+        // The root is depth zero. Keep the container at depth 32 and mask its child.
+        $expected = Scrub::MASK;
+        for ($depth = 0; $depth <= 32; $depth++) {
+            $expected = [$expected];
+        }
+
+        self::assertSame($expected, Scrub::fields($input));
+    }
+
+    public static function jsonValueTypes(): array
+    {
+        return [
+            'via' => [['via' => Via::Mcp], '{"via":"mcp"}'],
+            'actor kind' => [['k' => ActorKind::Human], '{"k":"human"}'],
+            'unit enum' => [['status' => ScrubTestStatus::Ready], '{"status":"Ready"}'],
+            'date' => [
+                ['when' => new \DateTimeImmutable('2026-11-30T00:00:00Z')],
+                '{"when":{"date":"2026-11-30 00:00:00.000000","timezone_type":2,"timezone":"Z"}}',
+            ],
+        ];
+    }
+
+    /** @dataProvider jsonValueTypes */
+    #[DataProvider('jsonValueTypes')]
+    public function testDetailsEncodePreservesJsonValueTypes(array $input, string $expected): void
+    {
+        self::assertSame($expected, Details::encode($input));
     }
 }

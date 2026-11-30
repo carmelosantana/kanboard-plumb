@@ -9,6 +9,7 @@ final class Scrub
     public const MASK = '[redacted]';
 
     private const CREDENTIAL_FIELDS = ['api_access_token', 'password', 'twofactor_secret', 'token'];
+    private const MAX_DEPTH = 32;
 
     /** Shorter configured values are too likely to be ordinary text. */
     public const MIN_LITERAL = 3;
@@ -55,16 +56,40 @@ final class Scrub
     /** @param list<string> $literals Configured secrets to replace in string values. */
     public static function fields(mixed $value, array $literals = []): mixed
     {
-        if ($value instanceof \JsonSerializable) {
-            $serialized = $value->jsonSerialize();
-            // A serializer can return itself to expose its public properties.
-            if ($serialized !== $value) {
-                return self::fields($serialized, $literals);
-            }
+        $visited = [];
+        return self::scrubValue($value, $literals, $visited, 0);
+    }
+
+    /**
+     * @param list<string> $literals
+     * @param array<int, object> $visited
+     */
+    private static function scrubValue(mixed $value, array $literals, array &$visited, int $depth): mixed
+    {
+        if ($depth > self::MAX_DEPTH) {
+            return self::MASK;
         }
 
         if (is_object($value)) {
-            $value = get_object_vars($value);
+            $id = spl_object_id($value);
+            if (isset($visited[$id])) {
+                return self::MASK;
+            }
+            // Keep the object alive so PHP cannot reuse the ID within this traversal.
+            $visited[$id] = $value;
+
+            if ($value instanceof \DateTimeInterface) {
+                return $value;
+            }
+            if ($value instanceof \BackedEnum) {
+                $value = $value->value;
+            } elseif ($value instanceof \UnitEnum) {
+                $value = $value->name;
+            } elseif ($value instanceof \JsonSerializable) {
+                return self::scrubValue($value->jsonSerialize(), $literals, $visited, $depth + 1);
+            } else {
+                $value = get_object_vars($value);
+            }
         }
 
         if (is_string($value)) {
@@ -81,7 +106,7 @@ final class Scrub
                 continue;
             }
 
-            $scrubbed[$key] = self::fields($child, $literals);
+            $scrubbed[$key] = self::scrubValue($child, $literals, $visited, $depth + 1);
         }
 
         return $scrubbed;
