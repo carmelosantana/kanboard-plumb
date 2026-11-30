@@ -9,10 +9,12 @@ use Kanboard\Plugin\Plumb\Audit\ActorKind;
 use Kanboard\Plugin\Plumb\Audit\AuditCursor;
 use Kanboard\Plugin\Plumb\Audit\AuditEvent;
 use Kanboard\Plugin\Plumb\Audit\AuditFilter;
+use Kanboard\Plugin\Plumb\Audit\AuditRecord;
 use Kanboard\Plugin\Plumb\Audit\StreamRegistry;
 use Kanboard\Plugin\Plumb\Audit\Via;
 use Kanboard\Plugin\Plumb\Audit\WriteMode;
 use Kanboard\Plugin\Plumb\Test\Fixtures\MemoryStream;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -83,14 +85,16 @@ final class StreamRegistryTest extends TestCase
         $stream = new MemoryStream('memory');
         self::assertSame(WriteMode::BestEffort, $stream->mode());
         $older = $this->event(10);
+        $middle = $this->event(15);
         $earlierTie = $this->event(20);
         $laterTie = $this->event(20);
         $newest = $this->event(30);
         foreach ([
-            $earlierTie, // Row ID 0
+            $earlierTie,
             $newest,
             $older,
-            $laterTie, // Row ID 3
+            $laterTie,
+            $middle,
             $this->event(20, name: 'memory.other'),
             $this->event(20, actorId: 8),
             $this->event(20, subjectType: 'project'),
@@ -102,11 +106,34 @@ final class StreamRegistryTest extends TestCase
         }
         $filter = new AuditFilter(event: 'memory.changed', actorId: 7, subjectType: 'task', subjectId: '1', from: 10, to: 30);
 
-        self::assertSame([$newest, $laterTie, $earlierTie, $older], $stream->events(7, $filter, AuditCursor::start(), 10));
-        self::assertSame([$newest, $laterTie], $stream->events(7, $filter, AuditCursor::start(), 2));
-        self::assertSame([$earlierTie, $older], $stream->events(7, $filter, new AuditCursor(20, 3), 10));
-        self::assertSame([$older], $stream->events(7, $filter, new AuditCursor(20, 0), 10));
+        $firstPage = $stream->events(7, $filter, AuditCursor::start(), 2);
+        self::assertSame([$newest, $laterTie], array_column($firstPage, 'event'));
+
+        $secondPage = $stream->events(7, $filter, AuditCursor::after(end($firstPage)), 2);
+        self::assertSame([$earlierTie, $middle], array_column($secondPage, 'event'));
+        self::assertGreaterThan($secondPage[0]->id, $firstPage[1]->id);
+
+        $thirdPage = $stream->events(7, $filter, AuditCursor::after(end($secondPage)), 2);
+        self::assertSame([$older], array_column($thirdPage, 'event'));
+        self::assertSame([], $stream->events(7, $filter, AuditCursor::after(end($thirdPage)), 2));
         self::assertSame(['memory.changed', 'memory.other'], $stream->eventNames());
+    }
+
+    /** @dataProvider invalidRecordIds */
+    #[DataProvider('invalidRecordIds')]
+    public function testRecordRejectsNonPositiveId(int $id): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        new AuditRecord($id, $this->event(10));
+    }
+
+    public static function invalidRecordIds(): array
+    {
+        return [
+            'zero' => [0],
+            'negative' => [-1],
+        ];
     }
 
     private function event(

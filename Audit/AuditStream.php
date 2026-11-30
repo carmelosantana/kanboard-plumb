@@ -16,9 +16,10 @@ interface AuditStream
 
     /**
      * Apply the stream's visibility rule for the viewer before limiting the results.
-     * Return matching events in descending order by creation time, then row ID.
+     * Return matching records strictly below the cursor in descending order
+     * by event creation time, then row ID.
      *
-     * @return list<AuditEvent>
+     * @return list<AuditRecord>
      */
     public function events(int $viewerId, AuditFilter $f, AuditCursor $c, int $limit): array;
 

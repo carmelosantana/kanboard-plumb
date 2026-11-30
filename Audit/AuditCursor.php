@@ -17,4 +17,9 @@ final readonly class AuditCursor
     {
         return new self();
     }
+
+    public static function after(AuditRecord $r): self
+    {
+        return new self($r->event->createdAt, $r->id);
+    }
 }
