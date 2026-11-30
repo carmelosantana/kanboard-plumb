@@ -3,3 +3,9 @@
 ## 1.0.0 - Unreleased
 
 - Add the Plumb plugin shell and manifest.
+- Add the readonly `AuditEvent` envelope and the `ActorKind` and `Via` enums.
+- Add `AuditSink` and `WriteMode` for transactional and best-effort writes.
+- Add `AuditStream`, `AuditFilter`, `AuditCursor`, and `StreamRegistry` for reading and discovering streams via `plumb:audit.streams`.
+- Add `Ip`, `UserAgent`, and `Scrub` for reducing audit metadata and redacting secrets.
+- Add `Details` for scrubbed JSON up to 4,096 bytes. Oversize details produce a valid `{"_truncated":<bytes>}` marker containing the byte length of the scrubbed JSON before replacement.
+- Add `PruneClaim`, `FloodCap`, and `Retention` for log housekeeping.
