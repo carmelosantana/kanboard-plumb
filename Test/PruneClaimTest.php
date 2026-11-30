@@ -75,4 +75,29 @@ final class PruneClaimTest extends Base
         self::assertTrue(PruneClaim::once($db, self::KEY, self::INTERVAL, self::NOW, $prune));
         self::assertSame(1, $runs);
     }
+
+    public function testRollsBackAnUpdatedClaimSoItCanBeRetried(): void
+    {
+        $db = $this->container['db'];
+        $runs = 0;
+        $prune = static function () use (&$runs): void {
+            ++$runs;
+        };
+        self::assertTrue(PruneClaim::once($db, self::KEY, self::INTERVAL, self::NOW, $prune));
+
+        $retryTime = self::NOW + self::INTERVAL;
+        $error = new RuntimeException('Prune failed after updating the claim');
+        try {
+            PruneClaim::once($db, self::KEY, self::INTERVAL, $retryTime, static fn () => throw $error);
+            self::fail('Expected the prune error to be rethrown');
+        } catch (RuntimeException $caught) {
+            self::assertSame($error, $caught);
+        }
+
+        self::assertFalse($db->getConnection()->inTransaction());
+        self::assertSame((string) self::NOW, $db->table('settings')->eq('option', self::KEY)->findOneColumn('value'));
+        self::assertTrue(PruneClaim::once($db, self::KEY, self::INTERVAL, $retryTime, $prune));
+        self::assertSame((string) $retryTime, $db->table('settings')->eq('option', self::KEY)->findOneColumn('value'));
+        self::assertSame(2, $runs);
+    }
 }

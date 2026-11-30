@@ -10,6 +10,10 @@ use Throwable;
 
 final class PruneClaim
 {
+    /**
+     * The $prune callback runs inside the claim's transaction.
+     * It must never start, commit or roll back a transaction on this connection.
+     */
     public static function once(Database $db, string $key, int $intervalSeconds, int $now, callable $prune): bool
     {
         $pdo = $db->getConnection();

@@ -16,6 +16,9 @@ final class FloodCap
         if (!preg_match(self::IDENTIFIER, $table) || !preg_match(self::IDENTIFIER, $eventColumn)) {
             throw new InvalidArgumentException('Invalid table or event column name');
         }
+        if ($n < 1) {
+            throw new InvalidArgumentException('The row cap must be at least 1');
+        }
 
         $cutoff = $db->table($table)
             ->eq($eventColumn, $event)
