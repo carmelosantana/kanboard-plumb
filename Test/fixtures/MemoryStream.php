@@ -75,7 +75,7 @@ final class MemoryStream implements AuditStream, AuditSink
         }
 
         arsort($matching, SORT_REGULAR);
-        $ids = array_slice(array_keys($matching), 0, $limit);
+        $ids = array_slice(array_keys($matching), 0, max(1, min($limit, AuditStream::PAGE_MAX)));
 
         return array_map(fn (int $id): AuditRecord => $this->records[$id], $ids);
     }

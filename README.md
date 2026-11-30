@@ -36,7 +36,7 @@ An `AuditSink` exposes `mode(): WriteMode` and `append(AuditEvent $e): void`. Th
 
 ## Discovering and reading streams
 
-An `AuditStream` provides `id()`, `label()`, `retentionDays()`, and `adminOnly()` metadata plus `eventNames()` for the reader's filter. Its `events(int $viewerId, AuditFilter $f, AuditCursor $c, int $limit): array` returns a list of `AuditRecord` values. Each record contains the stream's positive integer row ID in `id` and the `AuditEvent` in `event`. Records are ordered by event creation time descending, then ID descending. Apply the stream's own visibility rule for the viewer before limiting results.
+An `AuditStream` provides `id()`, `label()`, `retentionDays()`, and `adminOnly()` metadata plus `eventNames()` for the reader's filter. Its `events(int $viewerId, AuditFilter $f, AuditCursor $c, int $limit): array` returns a list of `AuditRecord` values. Each record contains the stream's positive integer row ID in `id` and the `AuditEvent` in `event`. Records are ordered by event creation time descending, then ID descending. Apply the stream's own visibility rule for the viewer before limiting results. Implementations clamp `$limit` from 1 through `AuditStream::PAGE_MAX` (200), using 1 for non-positive values.
 
 `AuditFilter` accepts an event name, actor ID, subject type and ID, and inclusive `from` and `to` timestamps. Null fields leave the corresponding filter unrestricted. Use `AuditCursor::start()` for the first page. After a nonempty page, pass its last record to `AuditCursor::after()` for the next page. The cursor excludes that record and every record that sorts ahead of it.
 

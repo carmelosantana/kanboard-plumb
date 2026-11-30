@@ -10,6 +10,7 @@ use Kanboard\Plugin\Plumb\Audit\AuditCursor;
 use Kanboard\Plugin\Plumb\Audit\AuditEvent;
 use Kanboard\Plugin\Plumb\Audit\AuditFilter;
 use Kanboard\Plugin\Plumb\Audit\AuditRecord;
+use Kanboard\Plugin\Plumb\Audit\AuditStream;
 use Kanboard\Plugin\Plumb\Audit\StreamRegistry;
 use Kanboard\Plugin\Plumb\Audit\Via;
 use Kanboard\Plugin\Plumb\Audit\WriteMode;
@@ -133,6 +134,35 @@ final class StreamRegistryTest extends TestCase
         return [
             'zero' => [0],
             'negative' => [-1],
+        ];
+    }
+
+    public function testStreamDefinesMaximumPageSize(): void
+    {
+        self::assertSame(200, AuditStream::PAGE_MAX);
+    }
+
+    /** @dataProvider pageLimits */
+    #[DataProvider('pageLimits')]
+    public function testStreamClampsPageLimit(int $limit, int $matchCount, int $expectedCount): void
+    {
+        $stream = new MemoryStream('memory');
+        for ($index = 0; $index < $matchCount; ++$index) {
+            $stream->append($this->event(10));
+        }
+
+        self::assertCount($expectedCount, $stream->events(7, new AuditFilter(), AuditCursor::start(), $limit));
+    }
+
+    public static function pageLimits(): array
+    {
+        return [
+            'zero' => [0, 5, 1],
+            'negative' => [-1, 5, 1],
+            'one' => [1, 5, 1],
+            'all matches' => [5, 5, 5],
+            'more than all matches' => [6, 5, 5],
+            'above maximum' => [201, 205, 200],
         ];
     }
 
