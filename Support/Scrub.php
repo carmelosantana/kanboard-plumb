@@ -55,6 +55,18 @@ final class Scrub
     /** @param list<string> $literals Configured secrets to replace in string values. */
     public static function fields(mixed $value, array $literals = []): mixed
     {
+        if ($value instanceof \JsonSerializable) {
+            $serialized = $value->jsonSerialize();
+            // A serializer can return itself to expose its public properties.
+            if ($serialized !== $value) {
+                return self::fields($serialized, $literals);
+            }
+        }
+
+        if (is_object($value)) {
+            $value = get_object_vars($value);
+        }
+
         if (is_string($value)) {
             return self::text($value, $literals);
         }
@@ -63,12 +75,12 @@ final class Scrub
             return $value;
         }
 
-        foreach (self::CREDENTIAL_FIELDS as $field) {
-            unset($value[$field]);
-        }
-
         $scrubbed = [];
         foreach ($value as $key => $child) {
+            if (is_string($key) && in_array(strtolower($key), self::CREDENTIAL_FIELDS, true)) {
+                continue;
+            }
+
             $scrubbed[$key] = self::fields($child, $literals);
         }
 

@@ -160,9 +160,59 @@ final class ScrubTest extends TestCase
         self::assertSame('password=[redacted]', Scrub::fields('password=hunter2'));
     }
 
-    public function testFieldsPreserveNonArrayNonStringValues(): void
+    public static function fieldNames(): array
     {
-        foreach ([null, false, true, 42, 1.5, (object) ['password' => 'hunter2']] as $value) {
+        return [
+            'mixed-case password' => ['Password', []],
+            'uppercase token' => ['TOKEN', []],
+            'uppercase API access token' => ['API_ACCESS_TOKEN', []],
+            'mixed-case two-factor secret' => ['TwoFactor_Secret', []],
+            'tokenizer' => ['Tokenizer', ['Tokenizer' => 'value']],
+            'password count' => ['passwords_count', ['passwords_count' => 'value']],
+        ];
+    }
+
+    /** @dataProvider fieldNames */
+    #[DataProvider('fieldNames')]
+    public function testFieldsMatchCredentialNamesExactlyIgnoringCase(string $key, array $expected): void
+    {
+        self::assertSame(['nested' => $expected], Scrub::fields(['nested' => [$key => 'value']]));
+    }
+
+    public function testFieldsScrubNestedObjectsWithPublicProperties(): void
+    {
+        $input = ['o' => (object) [
+            'password' => 'hunter2',
+            'nested' => new class {
+                public string $TOKEN = 'bare secret';
+                public string $note = 'hello mailops';
+                private string $hidden = 'private value';
+            },
+        ]];
+
+        self::assertSame(['o' => ['nested' => ['note' => 'hello [redacted]']]], Scrub::fields($input, ['mailops']));
+    }
+
+    public function testFieldsScrubJsonSerializableOutput(): void
+    {
+        $input = new class implements \JsonSerializable {
+            public string $publicProperty = 'not serialized';
+
+            public function jsonSerialize(): array
+            {
+                return [
+                    'twofactor_secret' => 'bare secret',
+                    'nested' => (object) ['Password' => 'hunter2', 'note' => 'token=tok_123'],
+                ];
+            }
+        };
+
+        self::assertSame(['nested' => ['note' => 'token=[redacted]']], Scrub::fields($input));
+    }
+
+    public function testFieldsPreserveScalarsAndNull(): void
+    {
+        foreach ([null, false, true, 42, 1.5] as $value) {
             self::assertSame($value, Scrub::fields($value));
         }
     }
