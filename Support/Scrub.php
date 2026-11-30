@@ -56,39 +56,44 @@ final class Scrub
     /** @param list<string> $literals Configured secrets to replace in string values. */
     public static function fields(mixed $value, array $literals = []): mixed
     {
-        $visited = [];
-        return self::scrubValue($value, $literals, $visited, 0);
+        $ancestors = [];
+        return self::scrubValue($value, $literals, $ancestors, 0);
     }
 
     /**
      * @param list<string> $literals
-     * @param array<int, object> $visited
+     * @param array<int, true> $ancestors
      */
-    private static function scrubValue(mixed $value, array $literals, array &$visited, int $depth): mixed
+    private static function scrubValue(mixed $value, array $literals, array &$ancestors, int $depth): mixed
     {
         if ($depth > self::MAX_DEPTH) {
             return self::MASK;
         }
 
+        if ($value instanceof \DateTimeInterface) {
+            return $value;
+        }
+        if ($value instanceof \BackedEnum) {
+            $value = $value->value;
+        } elseif ($value instanceof \UnitEnum) {
+            $value = $value->name;
+        }
+
         if (is_object($value)) {
             $id = spl_object_id($value);
-            if (isset($visited[$id])) {
+            if (isset($ancestors[$id])) {
                 return self::MASK;
             }
-            // Keep the object alive so PHP cannot reuse the ID within this traversal.
-            $visited[$id] = $value;
 
-            if ($value instanceof \DateTimeInterface) {
-                return $value;
-            }
-            if ($value instanceof \BackedEnum) {
-                $value = $value->value;
-            } elseif ($value instanceof \UnitEnum) {
-                $value = $value->name;
-            } elseif ($value instanceof \JsonSerializable) {
-                return self::scrubValue($value->jsonSerialize(), $literals, $visited, $depth + 1);
-            } else {
-                $value = get_object_vars($value);
+            $ancestors[$id] = true;
+            try {
+                if ($value instanceof \JsonSerializable) {
+                    return self::scrubValue($value->jsonSerialize(), $literals, $ancestors, $depth + 1);
+                }
+
+                return self::scrubValue(get_object_vars($value), $literals, $ancestors, $depth);
+            } finally {
+                unset($ancestors[$id]);
             }
         }
 
@@ -106,7 +111,7 @@ final class Scrub
                 continue;
             }
 
-            $scrubbed[$key] = self::scrubValue($child, $literals, $visited, $depth + 1);
+            $scrubbed[$key] = self::scrubValue($child, $literals, $ancestors, $depth + 1);
         }
 
         return $scrubbed;

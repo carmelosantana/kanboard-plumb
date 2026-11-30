@@ -3,8 +3,16 @@ declare(strict_types=1);
 
 namespace Kanboard\Plugin\Plumb\Test;
 
+use Kanboard\Plugin\Plumb\Audit\ActorKind;
+use Kanboard\Plugin\Plumb\Audit\Via;
 use Kanboard\Plugin\Plumb\Support\Details;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+
+enum DetailsTestStatus
+{
+    case Ready;
+}
 
 final class DetailsTest extends TestCase
 {
@@ -45,5 +53,26 @@ final class DetailsTest extends TestCase
     public function testReturnsValidJsonForAnUnencodableValue(): void
     {
         self::assertSame('{}', Details::encode(['k' => INF]));
+    }
+
+    public static function jsonValueTypes(): array
+    {
+        return [
+            'via' => [['via' => Via::Mcp], '{"via":"mcp"}'],
+            'repeated enum case' => [['a' => Via::Mcp, 'b' => Via::Mcp], '{"a":"mcp","b":"mcp"}'],
+            'actor kind' => [['k' => ActorKind::Human], '{"k":"human"}'],
+            'unit enum' => [['status' => DetailsTestStatus::Ready], '{"status":"Ready"}'],
+            'date' => [
+                ['when' => new \DateTimeImmutable('2026-11-30T00:00:00Z')],
+                '{"when":{"date":"2026-11-30 00:00:00.000000","timezone_type":2,"timezone":"Z"}}',
+            ],
+        ];
+    }
+
+    /** @dataProvider jsonValueTypes */
+    #[DataProvider('jsonValueTypes')]
+    public function testDetailsEncodePreservesJsonValueTypes(array $input, string $expected): void
+    {
+        self::assertSame($expected, Details::encode($input));
     }
 }

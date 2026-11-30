@@ -7,5 +7,6 @@
 - Add `AuditSink` and `WriteMode` for transactional and best-effort writes.
 - Add `AuditStream`, `AuditFilter`, `AuditCursor`, and `StreamRegistry` for reading and discovering streams via `plumb:audit.streams`.
 - Add `Ip`, `UserAgent`, and `Scrub` for reducing audit metadata and redacting secrets.
+- Scrub public object properties and `JsonSerializable` output, preserve enum values or names and dates, and mask object cycles and values past depth 32. Shared objects are scrubbed at each occurrence.
 - Add `Details` for scrubbed JSON up to 4,096 bytes. Oversize details produce a valid `{"_truncated":<bytes>}` marker containing the byte length of the scrubbed JSON before replacement.
 - Add `PruneClaim`, `FloodCap`, and `Retention` for log housekeeping.

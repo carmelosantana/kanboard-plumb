@@ -3,19 +3,12 @@ declare(strict_types=1);
 
 namespace Kanboard\Plugin\Plumb\Test;
 
-use Kanboard\Plugin\Plumb\Audit\ActorKind;
 use Kanboard\Plugin\Plumb\Audit\Via;
-use Kanboard\Plugin\Plumb\Support\Details;
 use Kanboard\Plugin\Plumb\Support\Scrub;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
-
-enum ScrubTestStatus
-{
-    case Ready;
-}
 
 final class ScrubTest extends TestCase
 {
@@ -267,11 +260,26 @@ final class ScrubTest extends TestCase
         self::assertSame(Scrub::MASK, Scrub::fields($first));
     }
 
-    public function testFieldsMaskRepeatedObjects(): void
+    public function testFieldsScrubSharedObjectsInEachBranch(): void
     {
-        $value = (object) ['note' => 'ok'];
+        $value = (object) ['token' => 'bare secret', 'note' => 'password=hunter2'];
 
-        self::assertSame([['note' => 'ok'], Scrub::MASK], Scrub::fields([$value, $value]));
+        self::assertSame(
+            [['note' => 'password=[redacted]'], ['note' => 'password=[redacted]']],
+            Scrub::fields([$value, $value])
+        );
+    }
+
+    public function testFieldsPreserveRepeatedEnumCases(): void
+    {
+        self::assertSame(['mcp', 'mcp'], Scrub::fields([Via::Mcp, Via::Mcp]));
+    }
+
+    public function testFieldsPreserveRepeatedDates(): void
+    {
+        $date = new \DateTimeImmutable('2026-11-30T00:00:00Z');
+
+        self::assertSame([$date, $date], Scrub::fields([$date, $date]));
     }
 
     public function testFieldsMaskValuesPastDepth32(): void
@@ -288,25 +296,5 @@ final class ScrubTest extends TestCase
         }
 
         self::assertSame($expected, Scrub::fields($input));
-    }
-
-    public static function jsonValueTypes(): array
-    {
-        return [
-            'via' => [['via' => Via::Mcp], '{"via":"mcp"}'],
-            'actor kind' => [['k' => ActorKind::Human], '{"k":"human"}'],
-            'unit enum' => [['status' => ScrubTestStatus::Ready], '{"status":"Ready"}'],
-            'date' => [
-                ['when' => new \DateTimeImmutable('2026-11-30T00:00:00Z')],
-                '{"when":{"date":"2026-11-30 00:00:00.000000","timezone_type":2,"timezone":"Z"}}',
-            ],
-        ];
-    }
-
-    /** @dataProvider jsonValueTypes */
-    #[DataProvider('jsonValueTypes')]
-    public function testDetailsEncodePreservesJsonValueTypes(array $input, string $expected): void
-    {
-        self::assertSame($expected, Details::encode($input));
     }
 }
