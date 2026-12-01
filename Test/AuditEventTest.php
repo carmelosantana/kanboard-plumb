@@ -131,4 +131,54 @@ final class AuditEventTest extends TestCase
             'details' => [],
         ], $fields));
     }
+
+    /** @dataProvider forgedFields */
+    #[\PHPUnit\Framework\Attributes\DataProvider('forgedFields')]
+    public function testRejectsControlAndLineSeparatorCharacters(array $fields): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->event($fields);
+    }
+
+    public static function forgedFields(): iterable
+    {
+        yield 'subject type LF' => [['subjectType' => "acct\nFORGED"]];
+        yield 'subject type uppercase' => [['subjectType' => 'Task']];
+        yield 'subject id CRLF' => [['subjectId' => "42\r\nactor=0"]];
+        yield 'subject id NUL' => [['subjectId' => "42\0"]];
+        yield 'subject id DEL' => [['subjectId' => "42\x7F"]];
+        yield 'subject id C1 NEL' => [['subjectId' => "42\u{85}x"]];
+        yield 'subject id line separator' => [['subjectId' => "42\u{2028}x"]];
+        yield 'subject id paragraph separator' => [['subjectId' => "42\u{2029}x"]];
+        yield 'subject id bidi override' => [['subjectId' => "42\u{202E}x"]];
+        yield 'subject id invalid UTF-8' => [['subjectId' => "42\xFF"]];
+        yield 'outcome ESC' => [['outcome' => "fail\e[2Jok"]];
+        yield 'outcome space' => [['outcome' => 'not ok']];
+        yield 'correlation id TAB' => [['correlationId' => "req\ttrusted=false"]];
+        yield 'correlation id space' => [['correlationId' => 'req 1']];
+        yield 'empty subject type' => [['subjectType' => '']];
+        yield 'empty outcome' => [['outcome' => '']];
+        yield 'empty correlation id' => [['correlationId' => '']];
+    }
+
+    public function testAcceptsTypicalIdentifiers(): void
+    {
+        $event = $this->event([
+            'subjectType' => 'task.comment',
+            'subjectId' => 'Projet café #42/ä',
+            'outcome' => 'denied_rate-limit',
+            'correlationId' => 'req:0f8f-AB.12_x',
+        ]);
+
+        self::assertSame('task.comment', $event->subjectType);
+        self::assertSame('Projet café #42/ä', $event->subjectId);
+    }
+
+    public function testDetailsJsonPassesConfiguredLiterals(): void
+    {
+        self::assertSame(
+            '{"note":"hello [redacted]"}',
+            $this->event(['details' => ['note' => 'hello mailops']])->detailsJson(['mailops'])
+        );
+    }
 }
