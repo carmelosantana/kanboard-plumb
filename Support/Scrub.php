@@ -24,6 +24,28 @@ final class Scrub
     /** Too short to match as a suffix (`bypass`, `compass`), so they match only a whole last component. */
     private const SHORT_CREDENTIAL_WORDS = ['pass', 'pwd'];
 
+    /**
+     * Latin lookalikes from Cyrillic and Greek (a UTS #39 confusables subset), mapped to ASCII before matching. NFKC
+     * already folds fullwidth and other compatibility forms.
+     */
+    private const CONFUSABLES = [
+        // Cyrillic lower case.
+        'а' => 'a', 'в' => 'b', 'е' => 'e', 'ё' => 'e', 'з' => '3', 'і' => 'i', 'ї' => 'i', 'ј' => 'j', 'к' => 'k',
+        'м' => 'm', 'н' => 'h', 'о' => 'o', 'р' => 'p', 'с' => 'c', 'т' => 't', 'у' => 'y', 'х' => 'x', 'ѕ' => 's',
+        'ԁ' => 'd', 'ԛ' => 'q', 'ԝ' => 'w', 'ѡ' => 'w', 'һ' => 'h', 'ӏ' => 'l', 'ɡ' => 'g',
+        // Cyrillic upper case.
+        'А' => 'a', 'В' => 'b', 'Е' => 'e', 'Ё' => 'e', 'І' => 'i', 'Ї' => 'i', 'Ј' => 'j', 'К' => 'k', 'М' => 'm',
+        'Н' => 'h', 'О' => 'o', 'Р' => 'p', 'С' => 'c', 'Т' => 't', 'У' => 'y', 'Х' => 'x', 'Ѕ' => 's', 'Ԛ' => 'q',
+        'Ԝ' => 'w', 'Ӏ' => 'l',
+        // Greek.
+        'α' => 'a', 'β' => 'b', 'ε' => 'e', 'ι' => 'i', 'κ' => 'k', 'ν' => 'v', 'ο' => 'o', 'ρ' => 'p', 'τ' => 't',
+        'υ' => 'u', 'χ' => 'x', 'γ' => 'y', 'ϲ' => 'c', 'ϳ' => 'j', 'Α' => 'a', 'Β' => 'b', 'Ε' => 'e', 'Ζ' => 'z',
+        'Η' => 'h', 'Ι' => 'i', 'Κ' => 'k', 'Μ' => 'm', 'Ν' => 'n', 'Ο' => 'o', 'Ρ' => 'p', 'Τ' => 't', 'Υ' => 'y',
+        'Χ' => 'x', 'Ϲ' => 'c',
+        // Latin lookalikes.
+        'ı' => 'i', 'ℓ' => 'l', 'ꜱ' => 's',
+    ];
+
     private const MAX_DEPTH = 32;
 
     /** Well-known token shapes, redacted wherever they appear, before the key rules. */
@@ -50,6 +72,8 @@ final class Scrub
         '/\bSG\.[A-Za-z0-9_-]{16,}+\.[A-Za-z0-9_-]{16,}+/',
         // Google OAuth access tokens.
         '/\bya29\.[A-Za-z0-9_-]{20,}+/',
+        // PyPI API tokens.
+        '/\bpypi-[A-Za-z0-9_-]{16,}+/',
         // Twilio API keys and account SIDs.
         '/\b(?:SK|AC)[0-9a-fA-F]{32}\b/',
     ];
@@ -123,8 +147,9 @@ final class Scrub
             }
             $label = substr($s, $labelStart, $labelEnd - $labelStart);
             if (strlen($label) > 64 || ! str_ends_with($label, 'PRIVATE KEY')) {
-                $out .= substr($s, $offset, $labelEnd + 5 - $offset);
-                $offset = $labelEnd + 5;
+                // Resume one character past this BEGIN, so a malformed header cannot swallow a real one after it.
+                $out .= substr($s, $offset, $start + 1 - $offset);
+                $offset = $start + 1;
                 continue;
             }
 
@@ -143,9 +168,9 @@ final class Scrub
     /**
      * True when a field name is a credential. The name is canonicalized first: NFKC (when intl is loaded), format
      * characters such as zero-width spaces removed, camelCase humps and every non-alphanumeric treated as separators,
-     * lowercased. It is a credential when the joined components end in a credential word, or the last component is a
-     * short one (`pass`, `pwd`). A non-ASCII letter counts as a lookalike for any letter, as long as at least half of
-     * the word matches exactly, so homoglyphs redact conservatively. Invalid UTF-8 always counts as a credential.
+     * Cyrillic and Greek lookalikes mapped to ASCII (CONFUSABLES), lowercased. It is a credential when the joined
+     * components end in a credential word, or the last component is a short one (`pass`, `pwd`). Invalid UTF-8 always
+     * counts as a credential.
      */
     public static function isCredentialKey(string $key): bool
     {
@@ -157,43 +182,20 @@ final class Scrub
         }
         $key = (string) preg_replace('/\p{Cf}/u', '', $key);
         $spaced = (string) preg_replace('/(?<=[\p{Ll}\p{N}])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/u', ' ', $key);
-        $parts = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($spaced, 'UTF-8'), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $skeleton = mb_strtolower(strtr($spaced, self::CONFUSABLES), 'UTF-8');
+        $parts = preg_split('/[^\p{L}\p{N}]+/u', $skeleton, -1, PREG_SPLIT_NO_EMPTY) ?: [];
         if ($parts === []) {
             return false;
         }
 
-        $joined = mb_str_split(implode('', $parts), 1, 'UTF-8');
+        $joined = implode('', $parts);
         foreach (self::CREDENTIAL_WORDS as $word) {
-            if (self::looksLike(array_slice($joined, -strlen($word)), $word)) {
-                return true;
-            }
-        }
-        $last = mb_str_split($parts[count($parts) - 1], 1, 'UTF-8');
-        foreach (self::SHORT_CREDENTIAL_WORDS as $word) {
-            if (self::looksLike($last, $word)) {
+            if (str_ends_with($joined, $word)) {
                 return true;
             }
         }
 
-        return false;
-    }
-
-    /** @param list<string> $chars */
-    private static function looksLike(array $chars, string $word): bool
-    {
-        if (count($chars) !== strlen($word)) {
-            return false;
-        }
-        $exact = 0;
-        foreach ($chars as $i => $char) {
-            if ($char === $word[$i]) {
-                $exact++;
-            } elseif (strlen($char) === 1) {
-                return false;
-            }
-        }
-
-        return $exact * 2 >= strlen($word);
+        return in_array($parts[count($parts) - 1], self::SHORT_CREDENTIAL_WORDS, true);
     }
 
     /** @param list<string> $literals Configured secrets to replace in string values and keys. */

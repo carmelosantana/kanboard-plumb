@@ -505,6 +505,46 @@ final class ScrubTest extends TestCase
 
         self::assertSame(Scrub::FAILED, $out);
     }
+    public static function homoglyphKeys(): array
+    {
+        return [
+            'mostly cyrillic password' => ["\u{0440}\u{0430}\u{0455}\u{0455}w\u{043E}rd"],
+            'cyrillic and greek token' => ["t\u{043E}\u{03BA}\u{0435}n"],
+            'cyrillic secret' => ["\u{0455}\u{0435}\u{0441}r\u{0435}t"],
+            'all cyrillic secret upper' => ["\u{0405}\u{0415}\u{0421}R\u{0415}T"],
+            'greek omicron in cookie' => ["c\u{03BF}\u{03BF}kie"],
+        ];
+    }
+
+    /** @dataProvider homoglyphKeys */
+    #[DataProvider('homoglyphKeys')]
+    public function testFieldsDropKeysThatAreMostlyHomoglyphs(string $key): void
+    {
+        self::assertTrue(Scrub::isCredentialKey($key));
+        self::assertSame(['keep' => 'ok'], Scrub::fields([$key => 'hunter2', 'keep' => 'ok']));
+    }
+
+    public function testUnrelatedNonAsciiKeysStayEvenWhenSameLength(): void
+    {
+        $input = ["\u{0434}\u{0430}\u{043D}\u{043D}\u{044B}\u{0435}" => 1, "\u{03C0}\u{03C9}\u{03B4}" => 2, "\u{4EE4}\u{724C}" => 3];
+
+        self::assertSame($input, Scrub::fields($input));
+    }
+
+    public function testAMalformedPemHeaderDoesNotShadowARealKey(): void
+    {
+        $out = Scrub::text("-----BEGIN junk -----BEGIN PRIVATE KEY-----\nMIIEsecret\n-----END PRIVATE KEY----- after");
+
+        self::assertStringNotContainsString('MIIEsecret', $out);
+        self::assertSame('-----BEGIN junk '.Scrub::MASK.' after', $out);
+    }
+
+    public function testPypiTokensAreRedacted(): void
+    {
+        $token = 'pypi'.'-'.'AgEIcHlwaS5vcmc'.str_repeat('x', 40);
+
+        self::assertSame('upload with '.Scrub::MASK, Scrub::text('upload with '.$token));
+    }
 }
 
 final class ScrubTestSecretDate extends \DateTime
