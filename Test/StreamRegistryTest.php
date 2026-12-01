@@ -50,7 +50,10 @@ final class StreamRegistryTest extends TestCase
         $logger = $this->createMock(LoggerInterface::class);
         $logger->expects(self::once())->method('warning')->with(
             self::isType('string'),
-            self::callback(fn (array $context): bool => ($context['exception'] ?? null) === $exception),
+            self::callback(fn (array $context): bool => $context === [
+                'exception_class' => \RuntimeException::class,
+                'message' => 'Stream unavailable',
+            ]),
         );
 
         self::assertSame(['first' => $first, 'second' => $second], (new StreamRegistry($hook, $logger))->all());
@@ -189,5 +192,49 @@ final class StreamRegistryTest extends TestCase
             uaFamily: null,
             details: [],
         );
+    }
+
+    public function testLogsAScrubbedControlFreeExceptionMessage(): void
+    {
+        $hook = new Hook();
+        $hook->on(StreamRegistry::HOOK, fn () => throw new \RuntimeException("db down password=hunter2\nFORGED line\e[2J"));
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())->method('warning')->with(
+            self::isType('string'),
+            self::callback(function (array $context): bool {
+                self::assertSame(\RuntimeException::class, $context['exception_class']);
+                self::assertStringNotContainsString('hunter2', $context['message']);
+                self::assertDoesNotMatchRegularExpression('/[\x00-\x1F\x7F]/', $context['message']);
+                self::assertArrayNotHasKey('exception', $context);
+                return true;
+            }),
+        );
+
+        self::assertSame([], (new StreamRegistry($hook, $logger))->all());
+    }
+
+    public static function invalidStreamIds(): iterable
+    {
+        yield 'newline' => ["vault\nFORGED"];
+        yield 'uppercase' => ['Vault'];
+        yield 'empty' => [''];
+        yield 'too long' => [str_repeat('a', 33)];
+    }
+
+    /** @dataProvider invalidStreamIds */
+    #[DataProvider('invalidStreamIds')]
+    public function testSkipsInvalidStreamIdsWithoutLoggingThem(string $id): void
+    {
+        $hook = new Hook();
+        $valid = new MemoryStream('valid');
+        $hook->on(StreamRegistry::HOOK, fn () => new MemoryStream($id));
+        $hook->on(StreamRegistry::HOOK, fn () => $valid);
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())->method('warning')->with(
+            self::isType('string'),
+            self::callback(fn (array $context): bool => $context === []),
+        );
+
+        self::assertSame(['valid' => $valid], (new StreamRegistry($hook, $logger))->all());
     }
 }
