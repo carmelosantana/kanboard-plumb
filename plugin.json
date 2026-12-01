@@ -1,0 +1,10 @@
+{
+    "name": "Plumb",
+    "description": "Shared audit contract for Kanboard plugins.",
+    "version": "1.0.0",
+    "author": "Carmelo Santana",
+    "license": "MIT",
+    "homepage": "https://github.com/carmelosantana/kanboard-plumb",
+    "kanboard_version": ">=1.2.47",
+    "php_version": ">=8.4"
+}
