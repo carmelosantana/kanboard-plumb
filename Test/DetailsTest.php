@@ -75,4 +75,16 @@ final class DetailsTest extends TestCase
     {
         self::assertSame($expected, Details::encode($input));
     }
+
+    public function testAppliesConfiguredLiteralsAndTokenShapes(): void
+    {
+        self::assertSame(
+            '{"client_secret_note":"via [redacted]","nested":[{"note":"[redacted]"}]}',
+            Details::encode([
+                'client_secret' => 'sk_live_51ABCDEF',
+                'client_secret_note' => 'via mailops',
+                'nested' => [['authToken' => 'x', 'note' => 'eyJhbGciOiJIUzI1NiJ9.payload.signature']],
+            ], ['mailops'])
+        );
+    }
 }

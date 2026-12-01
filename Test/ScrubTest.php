@@ -297,4 +297,101 @@ final class ScrubTest extends TestCase
 
         self::assertSame($expected, Scrub::fields($input));
     }
+
+    public static function credentialFieldNames(): array
+    {
+        return [
+            'client_secret' => ['client_secret'],
+            'authToken' => ['authToken'],
+            'access_token' => ['access_token'],
+            'private_key' => ['private_key'],
+            'privateKey' => ['privateKey'],
+            'APIKey' => ['APIKey'],
+            'x-api-key' => ['x-api-key'],
+            'authorization' => ['Authorization'],
+            'cookie' => ['cookie'],
+            'set-cookie' => ['Set-Cookie'],
+            'session' => ['session'],
+            'session_id' => ['session_id'],
+            'sessionId' => ['sessionId'],
+            'refresh.token' => ['refresh.token'],
+            'credentials' => ['credentials'],
+            'passwd' => ['passwd'],
+        ];
+    }
+
+    /** @dataProvider credentialFieldNames */
+    #[DataProvider('credentialFieldNames')]
+    public function testFieldsDropCompoundCredentialNamesAtEveryDepth(string $key): void
+    {
+        $input = [
+            $key => 'top-secret-value',
+            'nested' => [[$key => 'top-secret-value', 'keep' => 'ok']],
+            'object' => (object) [$key => 'top-secret-value', 'keep' => 'ok'],
+        ];
+
+        self::assertSame(
+            ['nested' => [['keep' => 'ok']], 'object' => ['keep' => 'ok']],
+            Scrub::fields($input)
+        );
+    }
+
+    public function testFieldsKeepNamesThatOnlyContainACredentialWord(): void
+    {
+        $input = ['token_count' => 3, 'session_started' => 'yes', 'secretary' => 'Ann', 'username' => 'ops', 'bypass' => 'no'];
+
+        self::assertSame($input, Scrub::fields($input));
+    }
+
+    public static function tokenShapes(): array
+    {
+        return [
+            'jwt' => ['seen eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl ok', 'eyJhbGciOiJIUzI1NiJ9'],
+            'jwt short segments' => ['eyJhbGciOiJIUzI1NiJ9.payload.signature', 'payload.signature'],
+            'bearer' => ['sent Bearer abcdef0123456789xyz to api', 'abcdef0123456789xyz'],
+            'github classic pat' => ['ghp_'.str_repeat('A1b2', 9).' leaked', 'ghp_A1b2'],
+            'github oauth' => ['gho_'.str_repeat('Z9y8', 9), 'gho_Z9y8'],
+            'github fine-grained pat' => ['github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz', 'github_pat_11'],
+            'stripe live' => ['key sk_live_51ABCDEF used', 'sk_live_51ABCDEF'],
+            'stripe restricted' => ['rk_test_51ABCDEFGH', 'rk_test_51'],
+            'slack' => ['xoxb-1234567890-abcdefghij', 'xoxb-1234567890'],
+            'aws access key' => ['AKIAIOSFODNN7EXAMPLE in env', 'AKIAIOSFODNN7EXAMPLE'],
+            'google api key' => ['AIza'.str_repeat('B', 35), 'AIzaBBBB'],
+            'openai/anthropic style' => ['sk-ant-api03-'.str_repeat('q', 30), 'sk-ant-api03-qqq'],
+            'pem private key' => ["-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----", 'MIIEow'],
+            'cookie header' => ['Cookie: sid=abc123; theme=dark', 'abc123'],
+            'set-cookie header' => ['Set-Cookie: sid=abc123; Path=/', 'abc123'],
+            'session key' => ['session_id=s3ss10nvalue', 's3ss10nvalue'],
+            'private key value' => ['private_key: MIIEvalue', 'MIIEvalue'],
+        ];
+    }
+
+    /** @dataProvider tokenShapes */
+    #[DataProvider('tokenShapes')]
+    public function testTextRedactsWellKnownTokenShapes(string $message, string $secret): void
+    {
+        $out = Scrub::text($message);
+
+        self::assertStringNotContainsString($secret, $out, $out);
+        self::assertStringContainsString(Scrub::MASK, $out);
+    }
+
+    public function testTokenShapesAreRedactedInsideNestedFieldValues(): void
+    {
+        $out = Scrub::fields(['nested' => [(object) ['note' => 'eyJhbGciOiJIUzI1NiJ9.payload.signature']]]);
+
+        self::assertSame(['nested' => [['note' => Scrub::MASK]]], $out);
+    }
+
+    public function testFieldsScrubSecretsInArrayKeys(): void
+    {
+        $out = Scrub::fields(['sk_live_51ABCDEF' => 1, 'mailops-box' => 2, 'plain' => 3], ['mailops']);
+
+        self::assertSame([Scrub::MASK => 1, '[redacted]-box' => 2, 'plain' => 3], $out);
+    }
+
+    public function testKeysThatScrubToTheSameNameKeepTheFirstValue(): void
+    {
+        self::assertSame([Scrub::MASK => 1], Scrub::fields(['sk_live_51ABCDEF' => 1, 'sk_live_51GHIJKL' => 2]));
+    }
 }
