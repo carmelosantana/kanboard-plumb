@@ -151,6 +151,7 @@ final class AuditEventTest extends TestCase
         yield 'subject id line separator' => [['subjectId' => "42\u{2028}x"]];
         yield 'subject id paragraph separator' => [['subjectId' => "42\u{2029}x"]];
         yield 'subject id bidi override' => [['subjectId' => "42\u{202E}x"]];
+        yield 'subject id arabic letter mark' => [['subjectId' => "42\u{061C}x"]];
         yield 'subject id invalid UTF-8' => [['subjectId' => "42\xFF"]];
         yield 'outcome ESC' => [['outcome' => "fail\e[2Jok"]];
         yield 'outcome space' => [['outcome' => 'not ok']];

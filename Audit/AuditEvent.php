@@ -64,10 +64,10 @@ final readonly class AuditEvent
         }
     }
 
-    /** Rejects invalid UTF-8, C0/C1 controls, DEL, line and paragraph separators, and bidi controls. */
+    /** Rejects invalid UTF-8, controls (C0, DEL, C1), line and paragraph separators, and bidi controls. */
     private static function validatePrintable(string $field, ?string $value): void
     {
-        if ($value !== null && preg_match('/[\x{0}-\x{1F}\x{7F}-\x{9F}\x{2028}\x{2029}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', $value) !== 0) {
+        if ($value !== null && preg_match('/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u', $value) !== 0) {
             throw new InvalidArgumentException("$field contains control characters or invalid UTF-8");
         }
     }

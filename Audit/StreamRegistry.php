@@ -56,10 +56,11 @@ final class StreamRegistry
         return $streams;
     }
 
-    /** Scrubbed, single-line, at most 500 characters, so a formatter cannot be tricked into forging lines. */
+    /** Scrubbed, valid UTF-8, free of controls and bidi controls, at most 500 characters, so a formatter cannot be tricked into forging lines. */
     private static function safeMessage(string $message): string
     {
-        $clean = (string) preg_replace('/[\x00-\x1F\x7F]|\xC2[\x80-\x9F]|\xE2\x80[\xA8\xA9]/', ' ', Scrub::text($message));
+        $text = mb_scrub(Scrub::text($message), 'UTF-8');
+        $clean = (string) preg_replace('/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u', ' ', $text);
         return mb_strimwidth($clean, 0, 500, '', 'UTF-8');
     }
 }

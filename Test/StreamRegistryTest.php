@@ -197,7 +197,7 @@ final class StreamRegistryTest extends TestCase
     public function testLogsAScrubbedControlFreeExceptionMessage(): void
     {
         $hook = new Hook();
-        $hook->on(StreamRegistry::HOOK, fn () => throw new \RuntimeException("db down password=hunter2\nFORGED line\e[2J"));
+        $hook->on(StreamRegistry::HOOK, fn () => throw new \RuntimeException("db down password=hunter2\nFORGED line\e[2J \u{202E}rev\u{061C} \u{2028}x \xFF"));
         $logger = $this->createMock(LoggerInterface::class);
         $logger->expects(self::once())->method('warning')->with(
             self::isType('string'),
@@ -205,6 +205,8 @@ final class StreamRegistryTest extends TestCase
                 self::assertSame(\RuntimeException::class, $context['exception_class']);
                 self::assertStringNotContainsString('hunter2', $context['message']);
                 self::assertDoesNotMatchRegularExpression('/[\x00-\x1F\x7F]/', $context['message']);
+                self::assertSame(1, preg_match('//u', $context['message']), 'valid UTF-8');
+                self::assertDoesNotMatchRegularExpression('/[\p{Cc}\p{Bidi_Control}\x{2028}\x{2029}]/u', $context['message']);
                 self::assertArrayNotHasKey('exception', $context);
                 return true;
             }),
