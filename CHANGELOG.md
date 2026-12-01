@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 - Unreleased
+## 1.0.0 — 2026-11-30
 
 - Add the Plumb plugin shell and manifest.
 - Add the readonly `AuditEvent` envelope and the `ActorKind` and `Via` enums.
@@ -9,4 +9,7 @@
 - Add `Ip`, `UserAgent`, and `Scrub` for reducing audit metadata and redacting secrets.
 - Scrub public object properties and `JsonSerializable` output, preserve enum values or names and dates, and mask object cycles and values past depth 32. Shared objects are scrubbed at each occurrence.
 - Add `Details` for scrubbed JSON up to 4,096 bytes. Oversize details produce a valid `{"_truncated":<bytes>}` marker containing the byte length of the scrubbed JSON before replacement.
+- Drop compound credential fields (`client_secret`, `authToken`, `private_key`, `authorization`, `cookie`, `session`), redact well-known token shapes, and scrub secrets in array keys. `Details::encode()` and `AuditEvent::detailsJson()` accept configured literals.
+- Reject control characters, line separators and bidi controls in audit envelope fields; `subjectType`, `outcome` and `correlationId` use allowlists.
+- `StreamRegistry` skips invalid stream IDs and logs a scrubbed, single-line exception message instead of the exception.
 - Add `PruneClaim`, `FloodCap`, and `Retention` for log housekeeping.
