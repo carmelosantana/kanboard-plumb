@@ -8,24 +8,26 @@ final class Scrub
 {
     public const MASK = '[redacted]';
 
+    /** Returned by text() when a pattern fails (PCRE limits), so nothing unscrubbed or empty is stored. */
+    public const FAILED = '[redacted: scrub failed]';
+
     /**
-     * Credential words, matched against a key's last component (`client_secret`, `authToken`, `refresh.token`) or its
-     * last two (`private_key`, `sessionId`). Shared by text() and fields().
+     * Credential words for fields. A key is a credential when its canonical form ends in one of these (`clientsecret`,
+     * `authToken`, `aws_secret_access_key`) or its last component is one of SHORT_CREDENTIAL_WORDS. Lookalike
+     * non-ASCII letters match conservatively; see isCredentialKey().
      */
     private const CREDENTIAL_WORDS = [
-        'password', 'passwd', 'pass', 'pwd', 'secret', 'token', 'credential', 'credentials', 'authorization',
-        'cookie', 'session', 'apikey', 'api_key', 'privatekey', 'private_key', 'sessionid', 'session_id',
+        'password', 'passwd', 'passphrase', 'secret', 'token', 'credential', 'credentials', 'authorization', 'cookie',
+        'session', 'sessionid', 'apikey', 'privatekey', 'accesskey', 'secretkey', 'signingkey', 'encryptionkey',
     ];
 
-    /** Text-only key words: user names are masked in messages but kept as structured fields. */
-    private const TEXT_ONLY_WORDS = ['user', 'username'];
+    /** Too short to match as a suffix (`bypass`, `compass`), so they match only a whole last component. */
+    private const SHORT_CREDENTIAL_WORDS = ['pass', 'pwd'];
 
     private const MAX_DEPTH = 32;
 
     /** Well-known token shapes, redacted wherever they appear, before the key rules. */
     private const TOKEN_RULES = [
-        // PEM private key blocks, to the END line or end of text.
-        '/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)/s',
         // JWT / JWS: base64url header starting {" then payload and signature.
         '/\beyJ[A-Za-z0-9_-]++\.[A-Za-z0-9_-]++\.[A-Za-z0-9_-]*+/',
         // GitHub tokens.
@@ -40,6 +42,16 @@ final class Scrub
         '/\bAIza[0-9A-Za-z_-]{35}/',
         // OpenAI / Anthropic style keys.
         '/\bsk-(?:[A-Za-z0-9]{2,8}-){0,3}[A-Za-z0-9_-]{20,}+/',
+        // GitLab personal access tokens.
+        '/\bglpat-[A-Za-z0-9_-]{20,}+/',
+        // npm tokens.
+        '/\bnpm_[A-Za-z0-9]{36}\b/',
+        // SendGrid API keys.
+        '/\bSG\.[A-Za-z0-9_-]{16,}+\.[A-Za-z0-9_-]{16,}+/',
+        // Google OAuth access tokens.
+        '/\bya29\.[A-Za-z0-9_-]{20,}+/',
+        // Twilio API keys and account SIDs.
+        '/\b(?:SK|AC)[0-9a-fA-F]{32}\b/',
     ];
 
     /** Shorter configured values are too likely to be ordinary text. */
@@ -64,7 +76,8 @@ final class Scrub
         // not end it); an unterminated quote runs to end of line. Possessive quantifiers keep a long quoted value
         // from exhausting PCRE's JIT stack (which would blank the whole message).
         '/(?<![A-Za-z0-9_-])((?:[A-Za-z0-9]{1,32}[_-]|[A-Z]?[a-z0-9]{1,32}(?=[A-Z])){0,4}'
-            .'(?i:password|passwd|pass|pwd|secret|token|api[_-]?key|private[_-]?key|credentials?|session(?:[_-]?id)?'
+            .'(?i:(?:secret[_-]?)?access[_-]?key|secret[_-]?key|signing[_-]?key|encryption[_-]?key|passphrase'
+            .'|password|passwd|pass|pwd|secret|token|api[_-]?key|private[_-]?key|credentials?|session(?:[_-]?id)?'
             .'|username|user))'
             .'["\']?\s*[:=]\s*("(?:[^"\\\\\r\n]++|\\\\.)*+"?|\'(?:[^\'\\\\\r\n]++|\\\\.)*+\'?|\S+)/' => '$1='.self::MASK,
     ];
@@ -81,37 +94,106 @@ final class Scrub
         if ($literals !== []) {
             $s = str_replace($literals, self::MASK, $s);
         }
+        $s = self::redactPem($s);
         foreach (self::TOKEN_RULES as $pattern) {
-            $s = (string) preg_replace($pattern, self::MASK, $s);
+            $s = preg_replace($pattern, self::MASK, $s);
+            if ($s === null) {
+                return self::FAILED;
+            }
         }
         foreach (self::RULES as $pattern => $replacement) {
-            $s = (string) preg_replace($pattern, $replacement, $s);
+            $s = preg_replace($pattern, $replacement, $s);
+            if ($s === null) {
+                return self::FAILED;
+            }
         }
         return $s;
     }
 
+    /** PEM private key blocks, to their END line or the end of text, found with strpos so nothing backtracks. */
+    private static function redactPem(string $s): string
+    {
+        $out = '';
+        $offset = 0;
+        while (($start = strpos($s, '-----BEGIN ', $offset)) !== false) {
+            $labelStart = $start + 11;
+            $labelEnd = strpos($s, '-----', $labelStart);
+            if ($labelEnd === false) {
+                break;
+            }
+            $label = substr($s, $labelStart, $labelEnd - $labelStart);
+            if (strlen($label) > 64 || ! str_ends_with($label, 'PRIVATE KEY')) {
+                $out .= substr($s, $offset, $labelEnd + 5 - $offset);
+                $offset = $labelEnd + 5;
+                continue;
+            }
+
+            $out .= substr($s, $offset, $start - $offset).self::MASK;
+            $endMarker = '-----END '.$label.'-----';
+            $end = strpos($s, $endMarker, $labelEnd + 5);
+            if ($end === false) {
+                return $out;
+            }
+            $offset = $end + strlen($endMarker);
+        }
+
+        return $out.substr($s, $offset);
+    }
+
     /**
-     * True when a field name is a credential: its last component, or its last two joined, is a credential word.
-     * Components split on `_`, `-`, `.`, spaces and camelCase humps, ignoring case (`APIKey` is `api` + `key`).
+     * True when a field name is a credential. The name is canonicalized first: NFKC (when intl is loaded), format
+     * characters such as zero-width spaces removed, camelCase humps and every non-alphanumeric treated as separators,
+     * lowercased. It is a credential when the joined components end in a credential word, or the last component is a
+     * short one (`pass`, `pwd`). A non-ASCII letter counts as a lookalike for any letter, as long as at least half of
+     * the word matches exactly, so homoglyphs redact conservatively. Invalid UTF-8 always counts as a credential.
      */
     public static function isCredentialKey(string $key): bool
     {
-        return self::endsInWord($key, self::CREDENTIAL_WORDS);
-    }
-
-    /** @param list<string> $words */
-    private static function endsInWord(string $key, array $words): bool
-    {
-        $spaced = (string) preg_replace('/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/', ' ', $key);
-        $parts = preg_split('/[\s_.-]+/', strtolower($spaced), -1, PREG_SPLIT_NO_EMPTY) ?: [];
-        $count = count($parts);
-        if ($count === 0) {
-            return false;
-        }
-        if (in_array($parts[$count - 1], $words, true)) {
+        if (preg_match('//u', $key) !== 1) {
             return true;
         }
-        return $count > 1 && in_array($parts[$count - 2].'_'.$parts[$count - 1], $words, true);
+        if (class_exists(\Normalizer::class)) {
+            $key = \Normalizer::normalize($key, \Normalizer::FORM_KC) ?: $key;
+        }
+        $key = (string) preg_replace('/\p{Cf}/u', '', $key);
+        $spaced = (string) preg_replace('/(?<=[\p{Ll}\p{N}])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/u', ' ', $key);
+        $parts = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($spaced, 'UTF-8'), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        if ($parts === []) {
+            return false;
+        }
+
+        $joined = mb_str_split(implode('', $parts), 1, 'UTF-8');
+        foreach (self::CREDENTIAL_WORDS as $word) {
+            if (self::looksLike(array_slice($joined, -strlen($word)), $word)) {
+                return true;
+            }
+        }
+        $last = mb_str_split($parts[count($parts) - 1], 1, 'UTF-8');
+        foreach (self::SHORT_CREDENTIAL_WORDS as $word) {
+            if (self::looksLike($last, $word)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @param list<string> $chars */
+    private static function looksLike(array $chars, string $word): bool
+    {
+        if (count($chars) !== strlen($word)) {
+            return false;
+        }
+        $exact = 0;
+        foreach ($chars as $i => $char) {
+            if ($char === $word[$i]) {
+                $exact++;
+            } elseif (strlen($char) === 1) {
+                return false;
+            }
+        }
+
+        return $exact * 2 >= strlen($word);
     }
 
     /** @param list<string> $literals Configured secrets to replace in string values and keys. */
@@ -132,7 +214,8 @@ final class Scrub
         }
 
         if ($value instanceof \DateTimeInterface) {
-            return $value;
+            // Subclasses may carry extra public properties; keep only the date.
+            return $value::class === \DateTimeImmutable::class ? $value : \DateTimeImmutable::createFromInterface($value);
         }
         if ($value instanceof \BackedEnum) {
             $value = $value->value;

@@ -394,4 +394,120 @@ final class ScrubTest extends TestCase
     {
         self::assertSame([Scrub::MASK => 1], Scrub::fields(['sk_live_51ABCDEF' => 1, 'sk_live_51GHIJKL' => 2]));
     }
+
+    public static function evasiveCredentialKeys(): array
+    {
+        return [
+            'upper concatenated secret' => ['CLIENTSECRET'],
+            'upper concatenated token' => ['AUTHTOKEN'],
+            'lower concatenated' => ['accesstoken'],
+            'concatenated api key' => ['myapikey'],
+            'concatenated private key' => ['rsaprivatekey'],
+            'slash separator' => ['client/secret'],
+            'colon separator' => ['client:secret'],
+            'unicode hyphen' => ["client\u{2010}secret"],
+            'cyrillic a' => ["p\u{0430}ssword"],
+            'zero-width space' => ["pass\u{200B}word"],
+            'soft hyphen' => ["to\u{00AD}ken"],
+            'fullwidth' => ["\u{FF30}\u{FF21}\u{FF33}\u{FF33}\u{FF37}\u{FF2F}\u{FF32}\u{FF24}"],
+            'aws secret access key' => ['aws_secret_access_key'],
+            'secret key' => ['secret_key'],
+            'access key' => ['access_key'],
+            'signing key' => ['signing_key'],
+            'encryption key' => ['encryptionKey'],
+            'passphrase' => ['passphrase'],
+            'invalid utf-8' => ["pass\xFFword"],
+        ];
+    }
+
+    /** @dataProvider evasiveCredentialKeys */
+    #[DataProvider('evasiveCredentialKeys')]
+    public function testFieldsDropEvasiveCredentialKeys(string $key): void
+    {
+        self::assertTrue(Scrub::isCredentialKey($key));
+        self::assertSame(['keep' => 'ok'], Scrub::fields([$key => 'hunter2', 'keep' => 'ok']));
+    }
+
+    public function testFieldsKeepOrdinaryNonAsciiAndLookalikeFreeKeys(): void
+    {
+        $input = ["\u{65E5}\u{672C}\u{8A9E}" => 1, 'café' => 2, 'monkey' => 3, 'keyboard' => 4, 'compass' => 5, 'tokenizer' => 6];
+
+        self::assertSame($input, Scrub::fields($input));
+    }
+
+    public static function moreTokenShapes(): array
+    {
+        return [
+            'gitlab pat' => ['glpat'.'-'.str_repeat('a1', 10), 'glpat-a1a1'],
+            'npm token' => ['npm_'.str_repeat('a1B2', 9), 'npm_a1B2'],
+            'sendgrid' => ['SG'.'.'.str_repeat('a', 22).'.'.str_repeat('B', 43), 'SG.aaaa'],
+            'google oauth' => ['ya29'.'.'.'a0'.str_repeat('x', 22), 'ya29.a0xx'],
+            'twilio api key' => ['SK'.str_repeat('0123456789abcdef', 2), 'SK0123456789'],
+            'twilio account sid' => ['AC'.str_repeat('0123456789abcdef', 2), 'AC0123456789'],
+        ];
+    }
+
+    /** @dataProvider moreTokenShapes */
+    #[DataProvider('moreTokenShapes')]
+    public function testTextRedactsMoreTokenShapes(string $message, string $secret): void
+    {
+        $out = Scrub::fields(['note' => $message]);
+
+        self::assertStringNotContainsString($secret, $out['note'], $out['note']);
+    }
+
+    public function testDateTimeSubclassesAreReducedToAPlainDate(): void
+    {
+        $date = new ScrubTestSecretDate('2026-01-01T00:00:00Z');
+
+        $out = Scrub::fields(['when' => $date]);
+
+        self::assertSame(\DateTimeImmutable::class, $out['when']::class);
+        self::assertSame('2026-01-01T00:00:00+00:00', $out['when']->format(DATE_ATOM));
+        self::assertStringNotContainsString('hunter2', json_encode($out));
+    }
+
+    public function testMutableDatesBecomeImmutableCopies(): void
+    {
+        $out = Scrub::fields([new \DateTime('2026-01-01T00:00:00Z')]);
+
+        self::assertSame(\DateTimeImmutable::class, $out[0]::class);
+    }
+
+    public function testLargeUnterminatedPemIsRedactedWithoutErasingText(): void
+    {
+        $message = "before -----BEGIN PRIVATE KEY-----\n".str_repeat("MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n", 200000);
+
+        $out = Scrub::text($message);
+
+        self::assertSame('before '.Scrub::MASK, $out);
+    }
+
+    public function testTerminatedPemKeepsTextAfterTheBlock(): void
+    {
+        $out = Scrub::text("a -----BEGIN EC PRIVATE KEY-----\nMHcC\n-----END EC PRIVATE KEY----- b -----BEGIN PRIVATE KEY-----\nxyz\n-----END PRIVATE KEY----- c");
+
+        self::assertSame('a [redacted] b [redacted] c', $out);
+    }
+
+    public function testAPcreFailureReturnsAStableMarkerInsteadOfEmptyText(): void
+    {
+        $limit = ini_get('pcre.backtrack_limit');
+        $jit = ini_get('pcre.jit');
+        ini_set('pcre.jit', '0');
+        ini_set('pcre.backtrack_limit', '1');
+        try {
+            $out = Scrub::text('password=hunter2 and more text');
+        } finally {
+            ini_set('pcre.backtrack_limit', (string) $limit);
+            ini_set('pcre.jit', (string) $jit);
+        }
+
+        self::assertSame(Scrub::FAILED, $out);
+    }
+}
+
+final class ScrubTestSecretDate extends \DateTime
+{
+    public string $password = 'hunter2';
 }
