@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 — 2026-11-30
+## 1.0.0 — 2026-12-01
 
 - Add the Plumb plugin shell and manifest.
 - Add the readonly `AuditEvent` envelope and the `ActorKind` and `Via` enums.
