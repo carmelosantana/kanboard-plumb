@@ -15,7 +15,7 @@ final class PluginTest extends TestCase
         $plugin = new Plugin(new Container());
         $manifest = json_decode(file_get_contents(dirname(__DIR__) . '/plugin.json'), true, 512, JSON_THROW_ON_ERROR);
 
-        self::assertSame('1.0.0', $manifest['version']);
+        self::assertSame('1.0.1', $manifest['version']);
         self::assertSame($manifest['version'], $plugin->getPluginVersion());
         self::assertSame('>=1.2.47', $manifest['kanboard_version']);
         self::assertSame('>=8.4', $manifest['php_version']);

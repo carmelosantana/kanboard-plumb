@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1 — 2026-12-20
+
+- Run the test and release workflows on PHP 8.4, 8.5 and 8.6.
+- No change to plugin behavior.
+
 ## 1.0.0 — 2026-12-01
 
 - Add the Plumb plugin shell and manifest.
